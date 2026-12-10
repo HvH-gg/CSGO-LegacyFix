@@ -1,0 +1,109 @@
+name: Build and release LegacyFix
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check release version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -Fq "return \"$version\";" src/plugin.h
+          grep -Fq "CS:GO LegacyFix ($version)" README.md
+
+  linux:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run policy checks
+        run: bash tests/run-policy-tests.sh
+      - name: Fetch pinned build dependencies
+        run: bash fetch-deps.sh
+      - name: Build x86 toolchain image
+        run: docker build -t legacyfix-csgo-build:bionic -f docker/Dockerfile .
+      - name: Build optimized plugin
+        run: |
+          mkdir -p build/linux
+          docker run --rm -v "$PWD:/src" -w /src/build/linux legacyfix-csgo-build:bionic \
+            sh -c 'python3 ../../configure.py --enable-optimize && ambuild'
+      - name: Package installable ZIP
+        run: |
+          mkdir -p pkg/addons/legacyfix/bin pkg/addons/metamod dist
+          cp build/linux/legacyfix_mm/linux-x86/legacyfix_mm.so pkg/addons/legacyfix/bin/
+          cp legacyfix.cfg pkg/addons/legacyfix/
+          cp legacyfix.vdf pkg/addons/metamod/
+          (cd pkg && zip -qr ../dist/legacyfix-plugin-linux.zip addons)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: legacyfix-plugin-linux
+          path: dist/legacyfix-plugin-linux.zip
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned build dependencies
+        shell: bash
+        run: bash fetch-deps.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+      - name: Build optimized plugin
+        shell: pwsh
+        run: |
+          python -m pip install ./deps/ambuild
+          New-Item -ItemType Directory -Force build/windows | Out-Null
+          Set-Location build/windows
+          python ../../configure.py --enable-optimize
+          if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+          ambuild
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+      - name: Package installable ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pkg/addons/legacyfix/bin, pkg/addons/metamod, dist | Out-Null
+          Copy-Item build/windows/legacyfix_mm/windows-x86/legacyfix_mm.dll pkg/addons/legacyfix/bin/
+          Copy-Item legacyfix.cfg pkg/addons/legacyfix/
+          Copy-Item legacyfix.vdf pkg/addons/metamod/
+          Compress-Archive -Path pkg/addons -DestinationPath dist/legacyfix-plugin-windows.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: legacyfix-plugin-windows
+          path: dist/legacyfix-plugin-windows.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: legacyfix-plugin-*
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          fail_on_unmatched_files: true
+          generate_release_notes: true
