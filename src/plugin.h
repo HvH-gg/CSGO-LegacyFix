@@ -22,7 +22,7 @@ public:
     const char* GetDescription() override  { return "Applies runtime security patches to a CS:GO legacy dedicated server"; }
     const char* GetURL() override          { return "https://hvh.gg"; }
     const char* GetLicense() override      { return "MIT"; }
-    const char* GetVersion() override      { return "1.8.0"; }
+    const char* GetVersion() override      { return "1.8.1"; }
     const char* GetDate() override         { return __DATE__; }
     const char* GetLogTag() override       { return "LEGACYFIX"; }
 

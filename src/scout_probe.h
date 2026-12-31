@@ -21,12 +21,13 @@ public:
                  const csgopatch::ApplySummary& summary, const char* version,
                  const EgressGuard* egress, const ChallengeGuard* challenge,
                  const DownloadGuard* downloads,
-                 const MdlGuard* mdl);
+                 const MdlGuard* mdl, bool old_abi);
     void uninstall();
     void Hook_ClientCommand(edict_t* client, const CCommand& args);
 
 private:
     IVEngineServer* engine_ = nullptr;
+    bool old_abi_ = false;
     IServerGameClients* gameclients_ = nullptr;
     std::string version_;
     std::string patch_report_;

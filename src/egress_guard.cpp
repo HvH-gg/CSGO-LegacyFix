@@ -2,6 +2,7 @@
 
 #include "egress_policy.h"
 #include "sys/log.h"
+#include "server_abi.h"
 
 #include <ISmmPlugin.h>
 #include <edict.h>
@@ -19,6 +20,9 @@ SH_DECL_HOOK5(IServerGameClients, ClientConnect, SH_NOATTRIB, 0, bool,
 SH_DECL_HOOK1_void(IServerGameClients, ClientDisconnect, SH_NOATTRIB, 0, edict_t*);
 SH_DECL_HOOK3(INetChannel, SendNetMsg, SH_NOATTRIB, 0, bool, INetMessage&, bool, bool);
 SH_DECL_HOOK2(INetChannel, SendData, SH_NOATTRIB, 0, bool, bf_write&, bool);
+// The 2016/2018 CNetChan vtable has two extra slots before these methods.
+SH_DECL_MANUALHOOK3(LegacySendNetMsg, 43, 0, 0, bool, INetMessage&, bool, bool);
+SH_DECL_MANUALHOOK2(LegacySendData, 44, 0, 0, bool, bf_write&, bool);
 
 namespace legacyfix {
 namespace {
@@ -66,7 +70,7 @@ bool safe_serialized_message(INetMessage& message, bool strict_downloads) {
 }  // namespace
 
 void EgressGuard::install(bool enabled, IVEngineServer* engine, IServerGameClients* gameclients,
-                          CGlobalVars* globals) {
+                          CGlobalVars* globals, bool old_abi) {
     if (!enabled) return;
     if (!engine || !gameclients || !globals) {
         csgopatch::Log::warn("experimental egress guard unavailable: engine interfaces missing");
@@ -75,6 +79,7 @@ void EgressGuard::install(bool enabled, IVEngineServer* engine, IServerGameClien
     engine_ = engine;
     gameclients_ = gameclients;
     globals_ = globals;
+    old_abi_ = old_abi;
     connect_hooked_ = SH_ADD_HOOK_MEMFUNC(IServerGameClients, ClientConnect, gameclients_, this,
                                           &EgressGuard::Hook_ClientConnect, true) != 0;
     disconnect_hooked_ = SH_ADD_HOOK_MEMFUNC(IServerGameClients, ClientDisconnect, gameclients_, this,
@@ -86,7 +91,7 @@ void EgressGuard::install(bool enabled, IVEngineServer* engine, IServerGameClien
     }
     csgopatch::Log::info("experimental egress guard installed on client lifecycle");
     for (int index = 1; index <= globals_->maxClients; ++index)
-        attach_channel(static_cast<INetChannel*>(engine_->GetPlayerNetInfo(index)));
+        attach_channel(static_cast<INetChannel*>(player_net_info(engine_, index, old_abi_)));
 }
 
 void EgressGuard::uninstall() {
@@ -111,7 +116,7 @@ INetChannel* EgressGuard::player_channel(edict_t* client) const {
     if (!engine_ || !globals_ || !client || !globals_->pEdicts) return nullptr;
     const auto index = client - globals_->pEdicts;
     if (index < 1 || index > globals_->maxClients) return nullptr;
-    return static_cast<INetChannel*>(engine_->GetPlayerNetInfo(static_cast<int>(index)));
+    return static_cast<INetChannel*>(player_net_info(engine_, static_cast<int>(index), old_abi_));
 }
 
 bool EgressGuard::guards_client(edict_t* client) const {
@@ -121,21 +126,33 @@ bool EgressGuard::guards_client(edict_t* client) const {
 
 void EgressGuard::attach_channel(INetChannel* channel) {
     if (!channel || channels_.count(channel)) return;
-    const int message_hook = SH_ADD_HOOK_MEMFUNC(INetChannel, SendNetMsg, channel, this,
-                                                 &EgressGuard::Hook_SendNetMsg, false);
-    const int data_hook = SH_ADD_HOOK_MEMFUNC(INetChannel, SendData, channel, this,
-                                              &EgressGuard::Hook_SendData, false);
+    const int message_hook = old_abi_
+        ? SH_ADD_MANUALHOOK_MEMFUNC(LegacySendNetMsg, channel, this, &EgressGuard::Hook_SendNetMsg, false)
+        : SH_ADD_HOOK_MEMFUNC(INetChannel, SendNetMsg, channel, this, &EgressGuard::Hook_SendNetMsg, false);
+    const int data_hook = old_abi_
+        ? SH_ADD_MANUALHOOK_MEMFUNC(LegacySendData, channel, this, &EgressGuard::Hook_SendData, false)
+        : SH_ADD_HOOK_MEMFUNC(INetChannel, SendData, channel, this, &EgressGuard::Hook_SendData, false);
     if (message_hook != 0 && data_hook != 0) {
         channels_.insert(channel);
         return;
     }
-    if (message_hook != 0)
-        SH_REMOVE_HOOK_MEMFUNC(INetChannel, SendNetMsg, channel, this,
-                               &EgressGuard::Hook_SendNetMsg, false);
-    if (data_hook != 0)
-        SH_REMOVE_HOOK_MEMFUNC(INetChannel, SendData, channel, this,
-                               &EgressGuard::Hook_SendData, false);
+    if (message_hook != 0) remove_message_hook(channel);
+    if (data_hook != 0) remove_data_hook(channel);
     csgopatch::Log::warn("could not hook outgoing net messages for a client");
+}
+
+void EgressGuard::remove_message_hook(INetChannel* channel) {
+    if (old_abi_)
+        SH_REMOVE_MANUALHOOK_MEMFUNC(LegacySendNetMsg, channel, this, &EgressGuard::Hook_SendNetMsg, false);
+    else
+        SH_REMOVE_HOOK_MEMFUNC(INetChannel, SendNetMsg, channel, this, &EgressGuard::Hook_SendNetMsg, false);
+}
+
+void EgressGuard::remove_data_hook(INetChannel* channel) {
+    if (old_abi_)
+        SH_REMOVE_MANUALHOOK_MEMFUNC(LegacySendData, channel, this, &EgressGuard::Hook_SendData, false);
+    else
+        SH_REMOVE_HOOK_MEMFUNC(INetChannel, SendData, channel, this, &EgressGuard::Hook_SendData, false);
 }
 
 bool EgressGuard::Hook_ClientConnect(edict_t* client, const char*, const char*, char*, int) {
@@ -145,10 +162,8 @@ bool EgressGuard::Hook_ClientConnect(edict_t* client, const char*, const char*, 
 
 void EgressGuard::Hook_ClientDisconnect(edict_t* client) {
     if (auto* channel = player_channel(client); channel && channels_.erase(channel)) {
-        SH_REMOVE_HOOK_MEMFUNC(INetChannel, SendNetMsg, channel, this,
-                               &EgressGuard::Hook_SendNetMsg, false);
-        SH_REMOVE_HOOK_MEMFUNC(INetChannel, SendData, channel, this,
-                               &EgressGuard::Hook_SendData, false);
+        remove_message_hook(channel);
+        remove_data_hook(channel);
     }
     RETURN_META(MRES_IGNORED);
 }

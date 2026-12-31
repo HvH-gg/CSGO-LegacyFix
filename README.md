@@ -1,6 +1,6 @@
 ![Copyright ev0lve Digital](https://img.shields.io/badge/Copyright-ev0lve%20Digital-blue) ![GitHub License](https://img.shields.io/github/license/HvH-gg/CSGO-LegacyFix) ![Issues](https://img.shields.io/github/issues/HvH-gg/CSGO-LegacyFix) ![Downloads](https://img.shields.io/github/downloads/HvH-gg/CSGO-LegacyFix/total) ![Stars](https://img.shields.io/github/stars/HvH-gg/CSGO-LegacyFix)
 
-# [HvH.gg](https://hvh.gg) CS:GO LegacyFix (1.8.0)
+# [HvH.gg](https://hvh.gg) CS:GO LegacyFix (1.8.1)
 
 LegacyFix is a Metamod:Source plugin for legacy CS:GO servers. It adds server-side security fixes without replacing game files. The [CSGO Legacy Downloader](https://github.com/HvH-gg/CSGO-LegacyDownloader) also bundles the plugin in its server releases.
 
@@ -45,7 +45,8 @@ An invalid or missing config prevents the plugin from loading.
 # Notes
 
 - FastDL can serve model bytes different from the server's local files. Keep `disable_fastdl = 0` if your custom models need FastDL; local model checks then cannot cover those remote bytes.
-- The newer guards still need live validation across the 2016, 2018, 2020, and 2023 CS:GO builds. The 2019 build is outside that test set for now.
+- Scout should show a **FastDL warning** when `http-infoleak-server:n` or `mdl-studiohdr2-server:n` is reported. These results mean the optional no-HTTP protection is inactive; they should not by themselves remove the LegacyFix badge. Show the warning alongside the individual guard results so players know remote download bytes are unverified.
+- The plugin starts with the guards installed on the 2016, 2018, 2019, and 2020 Linux server builds. Live client and attack-path validation is still needed; the 2023 build has not been start-tested with these guards.
 - The HvH.gg **LegacyFix** badge means a Scout check detected a plugin response. A server owner can imitate that response, so the badge does not certify server safety.
 
 # Build from source

@@ -3,6 +3,7 @@
 #include "config.h"
 #include "patch/registry.h"
 #include "sys/log.h"
+#include "server_abi.h"
 
 #include <edict.h>
 #include <eiface.h>
@@ -19,9 +20,8 @@ bool VulnPatchPlugin::Load(PluginId id, ISmmAPI* ismm, char* error, size_t maxle
 
     auto* engine = static_cast<IVEngineServer*>(
         ismm->VInterfaceMatch(ismm->GetEngineFactory(), INTERFACEVERSION_VENGINESERVER));
-    char game_dir[4096]{};
-    if (engine) engine->GetGameDir(game_dir, sizeof(game_dir));
-    if (!engine || !std::memchr(game_dir, 0, sizeof(game_dir)) || game_dir[0] == '\0') {
+    const char* game_dir = ismm->GetBaseDir();
+    if (!engine || !game_dir || !*game_dir) {
         if (error && maxlen) std::snprintf(error, maxlen, "LegacyFix cannot determine game directory");
         return false;
     }
@@ -34,6 +34,8 @@ bool VulnPatchPlugin::Load(PluginId id, ISmmAPI* ismm, char* error, size_t maxle
     }
     csgopatch::Log::info("config: egress=%d local_mdl=%d disable_fastdl=%d",
                          config.egress, config.local_mdl, config.disable_fastdl);
+    if (!config.disable_fastdl)
+        csgopatch::Log::warn("FastDL is allowed; files served by sv_downloadurl cannot be verified by the local MDL guard");
 
     // Every binary patch validates the live engine before changing it.
     csgopatch::PatchRegistry registry = csgopatch::PatchRegistry::with_server_patches();
@@ -50,14 +52,16 @@ bool VulnPatchPlugin::Load(PluginId id, ISmmAPI* ismm, char* error, size_t maxle
         ismm->VInterfaceMatch(ismm->GetServerFactory(), INTERFACEVERSION_SERVERGAMECLIENTS, 0));
     auto* game = static_cast<IServerGameDLL*>(
         ismm->VInterfaceMatch(ismm->GetServerFactory(), INTERFACEVERSION_SERVERGAMEDLL, 0));
-    egress_.install(config.egress, engine, gameclients, ismm->GetCGlobals());
+    const bool old_abi = legacyfix::old_engine_abi();
+    csgopatch::Log::info("engine ABI: %s", old_abi ? "2016/2018" : "SDK");
+    egress_.install(config.egress, engine, gameclients, ismm->GetCGlobals(), old_abi);
     challenge_.install(config.egress);
     downloads_.install(config.disable_fastdl, ismm, game);
     if (config.disable_fastdl && !egress_.active())
         csgopatch::Log::warn("strict no-HTTP protection is incomplete without the egress guard");
     egress_.set_download_policy(downloads_.active());
     mdl_.install(config.local_mdl, ismm, game, gameclients);
-    probe_.install(engine, gameclients, summary, GetVersion(), &egress_, &challenge_, &downloads_, &mdl_);
+    probe_.install(engine, gameclients, summary, GetVersion(), &egress_, &challenge_, &downloads_, &mdl_, old_abi);
 
     (void)id;
     (void)late;

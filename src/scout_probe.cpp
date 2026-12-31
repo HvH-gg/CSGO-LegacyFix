@@ -6,6 +6,7 @@
 #include "mdl_guard.h"
 #include "patch/registry.h"
 #include "sys/log.h"
+#include "server_abi.h"
 
 #include <ISmmPlugin.h>
 #include <eiface.h>
@@ -42,7 +43,7 @@ void ScoutProbe::install(IVEngineServer* engine, IServerGameClients* gameclients
                          const csgopatch::ApplySummary& summary, const char* version,
                          const EgressGuard* egress, const ChallengeGuard* challenge,
                          const DownloadGuard* downloads,
-                         const MdlGuard* mdl) {
+                         const MdlGuard* mdl, bool old_abi) {
     patch_report_.clear();
     for (const auto& outcome : summary.outcomes) {
         if (!patch_report_.empty()) patch_report_ += ',';
@@ -55,6 +56,7 @@ void ScoutProbe::install(IVEngineServer* engine, IServerGameClients* gameclients
     downloads_ = downloads;
     mdl_ = mdl;
     version_ = version;
+    old_abi_ = old_abi;
     if (!engine || !gameclients) {
         csgopatch::Log::warn("LegacyFix scout probe unavailable: engine or game clients interface missing");
         return;
@@ -98,7 +100,7 @@ void ScoutProbe::Hook_ClientCommand(edict_t* client, const CCommand& args) {
             ",http-infoleak-server:" + (no_http ? "a" : "n") +
             ",mdl-studiohdr2-server:" + (no_http && local_mdl ? "a" : "n");
         const std::string response = std::string("legacyfix/1 ") + nonce + ' ' + version_ + ' ' + report + '\n';
-        engine_->ClientPrintf(client, response.c_str());
+        client_printf(engine_, client, response.c_str(), old_abi_);
     }
     RETURN_META(MRES_SUPERCEDE);
 }

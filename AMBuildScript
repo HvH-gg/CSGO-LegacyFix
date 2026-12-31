@@ -25,6 +25,7 @@ plugin_sources = [
   os.path.join(server_src, 'patches', 'listenevents_mask_count.cpp'),
   os.path.join(server_src, 'egress_policy.cpp'),
   os.path.join(server_src, 'config.cpp'),
+  os.path.join(server_src, 'server_abi.cpp'),
   os.path.join(server_src, 'egress_guard.cpp'),
   os.path.join(server_src, 'challenge_policy.cpp'),
   os.path.join(server_src, 'challenge_guard.cpp'),
